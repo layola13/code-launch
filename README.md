@@ -86,6 +86,9 @@ code-launch exec "hello"
 | Variable | Meaning |
 |----------|---------|
 | `CODE_LAUNCH_WIRE_API` | Upstream protocol mode: `"responses"` (direct forward, default) or `"chat"` (translate Responses to standard Chat Completions) |
+| `CODE_LAUNCH_REASONING_EFFORT` | Default reasoning effort fallback (`"low"`, `"medium"`, `"high"` - only for reasoning models) |
+| `CODE_LAUNCH_MAX_COMPLETION_TOKENS` | Default maximum completion tokens (thinking limit fallback) |
+| `CODE_LAUNCH_MAX_TOKENS` | Default maximum context tokens limit fallback |
 | `CODE_LAUNCH_CLI_MODEL` | Default display model (default `gpt-4o`) |
 | `CODE_BIN` | Path to `codex` binary (default `codex`) |
 | `CODE_LAUNCH_PORT` | Fixed proxy port |
