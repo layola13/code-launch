@@ -39,6 +39,7 @@ CODE_BIN: str = "codex"
 VERBOSE: bool = False
 DEBUG_DIR: str = ""
 _LOADED_ENV_FILES: list[str] = []
+WIRE_API: str = "responses"
 
 
 def _parse_dotenv(path: str) -> dict[str, str]:
@@ -124,7 +125,7 @@ def load_dotenv_files() -> list[str]:
 
 def load_config() -> None:
     global TARGET_BASE_URL, TARGET_MODEL, TARGET_API_KEY
-    global CODE_LAUNCH_CLI_MODEL, CODE_BIN, VERBOSE, DEBUG_DIR, _LOADED_ENV_FILES
+    global CODE_LAUNCH_CLI_MODEL, CODE_BIN, VERBOSE, DEBUG_DIR, _LOADED_ENV_FILES, WIRE_API
 
     _LOADED_ENV_FILES = load_dotenv_files()
 
@@ -156,6 +157,10 @@ def load_config() -> None:
         os.environ.get("CODE_LAUNCH_DEBUG_DIR")
         or os.path.join(tempfile.gettempdir(), "code-launch")
     ).strip()
+    WIRE_API = (os.environ.get("CODE_LAUNCH_WIRE_API") or "responses").strip().lower()
+    if WIRE_API not in ("responses", "chat"):
+        print(f"warning: unknown CODE_LAUNCH_WIRE_API value '{WIRE_API}'. defaulting to 'responses'.", file=sys.stderr)
+        WIRE_API = "responses"
 
 
 def build_upstream_url(path: str) -> str:
@@ -632,6 +637,80 @@ class TranslationProxy(BaseHTTPRequestHandler):
             payload = json.loads(body_bytes.decode("utf-8") or "{}")
         except Exception as e:
             self.send_error(400, f"Invalid JSON: {e}")
+            return
+
+        if WIRE_API == "responses":
+            url = build_upstream_url(self.path)
+            wants_stream = self.headers.get("Accept") == "text/event-stream" or payload.get("stream") == True
+
+            if VERBOSE:
+                print(f"[code-launch] forwarding responses directly to: {url} stream={wants_stream}", file=sys.stderr)
+
+            upstream_req = urllib.request.Request(
+                url,
+                data=body_bytes,
+                headers={
+                    "Content-Type": self.headers.get("Content-Type", "application/json"),
+                    "Authorization": f"Bearer {TARGET_API_KEY}",
+                    "Accept": "text/event-stream" if wants_stream else "application/json",
+                    "User-Agent": "code-launch/1.0",
+                },
+                method="POST",
+            )
+            try:
+                upstream_resp = urllib.request.urlopen(upstream_req, timeout=300)
+            except urllib.error.HTTPError as exc:
+                try:
+                    err_body = exc.read().decode("utf-8", errors="replace")
+                except Exception:
+                    err_body = ""
+                print(f"[code-launch] Upstream error {exc.code}: {err_body}", file=sys.stderr)
+                self.send_response(exc.code)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"error": {"message": f"Upstream error: {err_body}"}}).encode("utf-8"))
+                return
+            except Exception as e:
+                print(f"[code-launch] Upstream connection failed: {e}", file=sys.stderr)
+                self.send_response(502)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"error": {"message": f"Bad Gateway: {e}"}}).encode("utf-8"))
+                return
+
+            if wants_stream:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+
+                try:
+                    for chunk_bytes in upstream_resp:
+                        if VERBOSE:
+                            print(f"[code-launch] forwarding chunk: {chunk_bytes}", file=sys.stderr)
+                        self.wfile.write(f"{len(chunk_bytes):X}\r\n".encode("utf-8") + chunk_bytes + b"\r\n")
+                        self.wfile.flush()
+                except Exception as e:
+                    if VERBOSE:
+                        print(f"[code-launch] error during stream forwarding: {e}", file=sys.stderr)
+                finally:
+                    try:
+                        self.wfile.write(b"0\r\n\r\n")
+                        self.wfile.flush()
+                    except Exception:
+                        pass
+            else:
+                try:
+                    data = upstream_resp.read()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                except Exception as e:
+                    self.send_error(500, f"Error processing responses forwarding: {e}")
             return
 
         chat_payload = responses_request_to_chat(payload, TARGET_MODEL)
