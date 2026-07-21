@@ -97,12 +97,14 @@ code-launch exec "hello"
 
 ### `.env` load priority
 
-1. `CODE_LAUNCH_ENV`
-2. `./.env` or `./.code-launch.env` (cwd)
-3. Parent directories (up to 6 levels)
-4. Package directory `.env`
+1. `CODE_LAUNCH_ENV` if set
+2. Package directory `.env` (launcher-local, next to `main.py`)
+3. `./.env` or `./.code-launch.env` (cwd)
+4. Parent directories (up to 6 levels)
 5. `~/.config/code-launch/.env`
 6. `~/.code-launch.env`
+
+For code-launch-managed keys (`CODE_LAUNCH_*` and `CODE_BIN`), higher-priority `.env` files override stale shell exports.
 
 ## Usage (same flags as codex)
 
